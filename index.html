@@ -1,0 +1,430 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>Azure Ruins — Aventura de acción</title>
+<style>
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0; width: 100%; height: 100%; overflow: hidden;
+    background: #08111e; color: white;
+    font-family: system-ui, -apple-system, Segoe UI, sans-serif;
+    touch-action: none; user-select: none;
+  }
+  #game {
+    width: 100%; height: 100%; display: block;
+    image-rendering: pixelated; image-rendering: crisp-edges;
+  }
+  #hint {
+    position: fixed; left: 50%; bottom: 9px; transform: translateX(-50%);
+    color: #d6f2ff; font-size: 11px; opacity: .8; white-space: nowrap;
+    text-shadow: 0 2px 4px #001;
+    pointer-events: none;
+  }
+</style>
+</head>
+<body>
+<canvas id="game"></canvas>
+<div id="hint">Mueve: A/D o ←/→ · Salta: ESPACIO · Ataca: J · Esquiva: K · Cambia arma: L</div>
+<script>
+(() => {
+  const canvas = document.getElementById("game");
+  const ctx = canvas.getContext("2d");
+  const W = 960, H = 540;
+  let scale = 1, ox = 0, oy = 0, last = 0;
+  let level = 1, score = 0, combo = 0, comboTimer = 0;
+  let camera = 0, shake = 0, particles = [], enemies = [], platforms = [];
+  let keys = Object.create(null), touchX = 0, touchY = 0, joystick = null;
+  let weapon = 0, gameOver = false, levelFlash = 0;
+
+  const themes = [
+    ["#172b51","#426f91","#132a42","#56bdf4"],
+    ["#301e42","#865578","#33243f","#de8cff"],
+    ["#173a3b","#4b9d83","#213c38","#7affc0"],
+    ["#402842","#a15b73","#453347","#ffa2cc"],
+    ["#182b49","#557cac","#172946","#91d7ff"],
+    ["#452c20","#b47c4e","#503827","#ffbd6f"],
+    ["#202e54","#536fa6","#253254","#8abaff"],
+    ["#293c24","#638650","#34432b","#ccf27d"],
+    ["#3d214c","#9a568e","#482e50","#f0a2ff"],
+    ["#162f42","#4b8794","#1f3946","#9cf1ff"],
+    ["#493123","#a9794b","#51402d","#ffd179"],
+    ["#202c4b","#6377a5","#293858","#bbcaff"],
+    ["#3b2031","#a45d70","#492a3a","#ff9cb0"],
+    ["#203747","#60919b","#29444d","#a4f2e6"],
+    ["#332b51","#806ba7","#41395c","#d6b4ff"],
+    ["#44301f","#aa7443","#4c3828","#ffd28b"],
+    ["#1b3841","#4d9092","#24434a","#a6ffee"],
+    ["#42283c","#a76281","#51334b","#ffc1e5"],
+    ["#1c2e50","#6688aa","#263858","#a6d8ff"],
+    ["#17243a","#9b6b77","#28334a","#ffe0a6"]
+  ];
+  const player = {
+    x: 100, y: 390, vx: 0, vy: 0, w: 27, h: 43,
+    facing: 1, grounded: false, hp: 100, maxHp: 100,
+    attack: 0, attackCd: 0, hurt: 0, dash: 0, jumpTime: 0
+  };
+
+  function resize() {
+    const dpr = Math.min(devicePixelRatio || 1, 2);
+    canvas.width = innerWidth * dpr;
+    canvas.height = innerHeight * dpr;
+    scale = Math.min(canvas.width / W, canvas.height / H);
+    ox = (canvas.width - W * scale) / 2;
+    oy = (canvas.height - H * scale) / 2;
+  }
+  addEventListener("resize", resize); resize();
+
+  function makeLevel() {
+    player.x = 100; player.y = 390; player.vx = player.vy = 0;
+    player.hp = Math.min(100, player.hp + 22);
+    camera = 0; combo = 0; enemies = []; platforms = [];
+    const width = 1900 + level * 85;
+    platforms.push({x:0,y:450,w:width,h:90});
+    for (let i=0;i<9;i++) {
+      const x = 230 + i*190 + Math.random()*45;
+      const y = 330 - Math.random()*100;
+      platforms.push({x,y,w:80+Math.random()*55,h:13});
+    }
+    const count = Math.min(3 + Math.floor(level/2), 9);
+    for (let i=0;i<count;i++) {
+      enemies.push({
+        x: 340 + i*(width-430)/Math.max(1,count-1), y: 410,
+        w: 27, h: 39, hp: 45 + level*4, maxHp:45 + level*4,
+        speed: .48 + Math.random()*.32 + level*.018,
+        dir: Math.random()<.5?-1:1, attack:0, stun:0, type:i%3
+      });
+    }
+    levelFlash = 1.7;
+  }
+  makeLevel();
+
+  function rounded(x,y,w,h,r,fill,stroke) {
+    ctx.beginPath(); ctx.roundRect(x,y,w,h,r);
+    if(fill){ctx.fillStyle=fill;ctx.fill();}
+    if(stroke){ctx.strokeStyle=stroke;ctx.stroke();}
+  }
+  function glow(x,y,r,color) {
+    const g=ctx.createRadialGradient(x,y,1,x,y,r);
+    g.addColorStop(0,color); g.addColorStop(1,"transparent");
+    ctx.fillStyle=g; ctx.fillRect(x-r,y-r,r*2,r*2);
+  }
+  function drawBackground() {
+    const t=themes[(level-1)%themes.length];
+    const grad=ctx.createLinearGradient(0,0,0,H);
+    grad.addColorStop(0,t[0]); grad.addColorStop(.68,t[1]); grad.addColorStop(1,t[2]);
+    ctx.fillStyle=grad; ctx.fillRect(0,0,W,H);
+    // dusk light
+    glow(690-camera*.025,170,210,t[3]+"55");
+    // distant ruins
+    for(let i=0;i<14;i++){
+      const x=((i*117-camera*.18)%(W+160)+W+160)%(W+160)-80;
+      const h=90+(i*53%115);
+      ctx.fillStyle="#17283b99";
+      ctx.fillRect(x,300-h,17,h);
+      ctx.fillRect(x-12,300-h,42,10);
+      ctx.fillRect(x+26,300-h+20,7,h-20);
+      if(i%2===0){
+        ctx.strokeStyle="#97c8d155";ctx.lineWidth=5;
+        ctx.beginPath();ctx.arc(x+20,300-h+25,28,Math.PI,Math.PI*2);ctx.stroke();
+      }
+    }
+    // crystalline trees / ruins
+    for(let i=0;i<19;i++){
+      const x=((i*77-camera*.42)%(W+100)+W+100)%(W+100)-50;
+      const y=375+(i%3)*9, c=i%2?t[3]:"#4bb5e8";
+      ctx.globalAlpha=.52;
+      ctx.fillStyle=c;
+      ctx.beginPath();ctx.moveTo(x,y);ctx.lineTo(x+10,y-38-i%4*6);ctx.lineTo(x+21,y);ctx.fill();
+      ctx.beginPath();ctx.moveTo(x+17,y);ctx.lineTo(x+29,y-25);ctx.lineTo(x+38,y);ctx.fill();
+      ctx.globalAlpha=1;
+    }
+    // ground
+    const groundGrad=ctx.createLinearGradient(0,435,0,540);
+    groundGrad.addColorStop(0,"#526579");groundGrad.addColorStop(.2,"#293c50");groundGrad.addColorStop(1,"#101a2b");
+    ctx.fillStyle=groundGrad;ctx.fillRect(0,450,W,90);
+    for(let x=-((camera*.7)%70);x<W;x+=70){
+      ctx.fillStyle="#18283a";ctx.fillRect(x,460,68,24);
+      ctx.strokeStyle="#8197a4";ctx.lineWidth=2;ctx.strokeRect(x+1,460,66,22);
+      ctx.fillStyle="#26394b";ctx.fillRect(x+8,489,42,18);
+    }
+    ctx.strokeStyle="#9bdcff";ctx.globalAlpha=.45;ctx.lineWidth=2;
+    ctx.beginPath();ctx.moveTo(0,450);ctx.lineTo(W,450);ctx.stroke();ctx.globalAlpha=1;
+  }
+  function drawPlatforms() {
+    for(const p of platforms){
+      const x=p.x-camera;if(x<-130||x>W+50)continue;
+      ctx.fillStyle="#34495c";ctx.fillRect(x,p.y,p.w,p.h);
+      ctx.fillStyle="#718697";ctx.fillRect(x,p.y,p.w,4);
+      ctx.fillStyle="#203247";ctx.fillRect(x+4,p.y+5,p.w-8,p.h-5);
+      for(let b=10;b<p.w;b+=28){
+        ctx.strokeStyle="#8195a0";ctx.globalAlpha=.5;
+        ctx.strokeRect(x+b,p.y+5,20,p.h-7);
+      }
+      ctx.globalAlpha=1;
+    }
+  }
+  function drawPerson(x,y,enemy=false,dir=1,attack=0,hurt=0,type=0) {
+    ctx.save();ctx.translate(x,y);ctx.scale(dir,1);
+    const flicker=hurt>0 && Math.floor(hurt*18)%2===0;
+    if(flicker)ctx.globalAlpha=.45;
+    // shadow
+    ctx.fillStyle="#06101d99";ctx.beginPath();ctx.ellipse(0,1,20,5,0,0,Math.PI*2);ctx.fill();
+    const coat=enemy?(type===0?"#566a76":type===1?"#657482":"#896748"):"#263c58";
+    const trim=enemy?"#b9d4dc":"#38b9ff";
+    // legs
+    ctx.strokeStyle="#152638";ctx.lineWidth=8;ctx.lineCap="round";
+    ctx.beginPath();ctx.moveTo(-5,-18);ctx.lineTo(-10,-4);ctx.lineTo(-16,0);ctx.stroke();
+    ctx.beginPath();ctx.moveTo(5,-18);ctx.lineTo(11,-6);ctx.lineTo(17,-3);ctx.stroke();
+    ctx.fillStyle="#14263a";ctx.fillRect(-21,-5,12,5);ctx.fillRect(11,-8,12,5);
+    // body
+    ctx.fillStyle=coat;ctx.beginPath();ctx.moveTo(-11,-35);ctx.lineTo(9,-36);ctx.lineTo(14,-17);ctx.lineTo(8,-12);ctx.lineTo(-10,-14);ctx.closePath();ctx.fill();
+    ctx.strokeStyle=trim;ctx.lineWidth=2;ctx.beginPath();ctx.moveTo(-8,-31);ctx.lineTo(8,-28);ctx.stroke();
+    // belt
+    ctx.fillStyle="#d6b978";ctx.fillRect(-9,-20,18,3);
+    // arm and sword
+    ctx.strokeStyle=enemy?"#758b98":"#25415d";ctx.lineWidth=6;
+    ctx.beginPath();ctx.moveTo(8,-31);ctx.lineTo(15,-24);ctx.lineTo(20,-27);ctx.stroke();
+    ctx.fillStyle="#d5e3e9";ctx.beginPath();ctx.moveTo(18,-29);ctx.lineTo(33,-46);ctx.lineTo(25,-24);ctx.closePath();ctx.fill();
+    ctx.strokeStyle="#91dfff";ctx.lineWidth=2;ctx.beginPath();ctx.moveTo(24,-27);ctx.lineTo(31,-42);ctx.stroke();
+    // head
+    ctx.fillStyle=enemy?"#bbc3bd":"#f0bd98";
+    ctx.beginPath();ctx.arc(0,-43,10,0,Math.PI*2);ctx.fill();
+    ctx.fillStyle=enemy?"#333d49":"#382d31";
+    ctx.beginPath();ctx.arc(-1,-47,10,Math.PI,Math.PI*2);ctx.lineTo(9,-43);ctx.lineTo(-9,-43);ctx.fill();
+    ctx.fillStyle="#fff";ctx.fillRect(3,-45,3,2);ctx.fillStyle="#172333";ctx.fillRect(4,-45,1,2);
+    if(!enemy){
+      ctx.fillStyle="#23394d";ctx.fillRect(-10,-53,20,5);
+      ctx.fillStyle="#46b8f1";ctx.fillRect(-8,-52,9,2);
+    } else {
+      ctx.fillStyle="#ff5757";ctx.fillRect(-11,-59,22,3);
+      ctx.fillStyle="#57ed82";ctx.fillRect(-10,-58,20*Math.max(0,arguments[8]||1),1);
+    }
+    if(attack>0){
+      ctx.strokeStyle="#a7f0ff";ctx.lineWidth=5;ctx.globalAlpha=.8;
+      ctx.beginPath();ctx.arc(12,-27,35,-1.2,.45);ctx.stroke();
+      ctx.globalAlpha=1;
+    }
+    ctx.restore();
+  }
+  function drawEffects(dt) {
+    for(let i=particles.length-1;i>=0;i--){
+      const p=particles[i];p.x+=p.vx*dt;p.y+=p.vy*dt;p.vy+=.001*dt;p.life-=dt;
+      ctx.globalAlpha=Math.max(0,p.life/p.max);
+      ctx.fillStyle=p.color;ctx.fillRect(p.x-camera,p.y,p.size,p.size);
+      if(p.life<=0)particles.splice(i,1);
+    }
+    ctx.globalAlpha=1;
+  }
+  function spawnBurst(x,y,color,n=12) {
+    for(let i=0;i<n;i++){
+      const a=Math.random()*Math.PI*2,s=1+Math.random()*4;
+      particles.push({x,y,vx:Math.cos(a)*s,vy:Math.sin(a)*s-1,life:250+Math.random()*250,max:500,size:2+Math.random()*3,color});
+    }
+  }
+  function drawUI() {
+    // player card
+    rounded(12,12,275,86,10,"#07172bd9","#8bdcff88");
+    ctx.fillStyle="#1a2d43";ctx.fillRect(20,20,50,50);
+    ctx.fillStyle="#d0ae92";ctx.beginPath();ctx.arc(45,39,13,0,7);ctx.fill();
+    ctx.fillStyle="#342b31";ctx.fillRect(32,26,27,9);
+    ctx.fillStyle="#24425d";ctx.fillRect(29,49,33,19);
+    ctx.fillStyle="#fff";ctx.font="bold 18px system-ui";ctx.fillText("JOSEPH",80,34);
+    ctx.font="bold 12px system-ui";ctx.fillStyle="#ffeded";ctx.fillText("HP",80,53);
+    rounded(108,43,157,13,5,"#501f2b","#ff9ca1");
+    rounded(110,45,153*Math.max(0,player.hp/player.maxHp),9,4,"#df4960");
+    ctx.fillStyle="#d8f5ff";ctx.fillText("MP",80,72);
+    rounded(108,62,157,9,4,"#1d4661","#7dcfff");
+    rounded(110,64,145,5,3,"#32a7df");
+    ctx.fillStyle="#ffd777";ctx.fillText("✦  "+(1200+score*8),211,82);
+    ctx.fillStyle="#ecf8ff";ctx.font="bold 14px system-ui";ctx.fillText("STAGE "+level+"-3: AZURE RUINS",16,115);
+
+    // minimap
+    rounded(744,14,145,95,8,"#081526dd","#9dc9e5");
+    ctx.fillStyle="#1e374c";ctx.fillRect(752,22,129,62);
+    for(const p of platforms){
+      const px=752+(p.x-camera)*.065;
+      if(px>754&&px<878)ctx.fillStyle="#73a7c1",ctx.fillRect(px,65-(450-p.y)*.22,Math.max(3,p.w*.065),3);
+    }
+    ctx.fillStyle="#62d5ff";ctx.fillRect(770,72,5,6);
+    ctx.fillStyle="#ffb74e";ctx.fillRect(835,56,5,5);
+    ctx.fillStyle="#d5f1ff";ctx.font="10px system-ui";ctx.fillText("LEVEL "+level+" / 20",767,101);
+    rounded(899,15,36,36,7,"#243d55","#b1d8ef");
+    ctx.fillStyle="#e3f6ff";ctx.font="20px system-ui";ctx.fillText("⚙",906,41);
+    rounded(899,57,36,36,7,"#243d55","#b1d8ef");
+    ctx.fillText("♫",907,82);
+    ctx.fillStyle="#ffd878";ctx.font="italic bold 23px system-ui";
+    ctx.fillText("COMBO x"+Math.max(12,combo),782,142);
+
+    if(levelFlash>0){
+      ctx.globalAlpha=Math.min(1,levelFlash);
+      rounded(350,210,260,75,12,"#071626d9","#77dcff");
+      ctx.textAlign="center";ctx.fillStyle="#fff";ctx.font="bold 26px system-ui";
+      ctx.fillText("LEVEL "+level,480,242);
+      ctx.font="14px system-ui";ctx.fillStyle="#aeeaff";
+      ctx.fillText(["AZURE RUINS","FROSTGATE","CRYSTAL WILDS","ANCIENT KEEP","STORM CITADEL"][(level-1)%5],480,266);
+      ctx.textAlign="left";ctx.globalAlpha=1;
+    }
+  }
+  function button(x,y,r,label,sub="") {
+    const g=ctx.createRadialGradient(x-r*.3,y-r*.4,2,x,y,r);
+    g.addColorStop(0,"#8de6ffcc");g.addColorStop(.34,"#328fc9aa");g.addColorStop(1,"#061a34dd");
+    ctx.beginPath();ctx.arc(x,y,r,0,7);ctx.fillStyle=g;ctx.fill();
+    ctx.lineWidth=3;ctx.strokeStyle="#a6edffcc";ctx.stroke();
+    ctx.fillStyle="#e9faff";ctx.font=`bold ${Math.floor(r*.56)}px system-ui`;ctx.textAlign="center";
+    ctx.fillText(label,x,y+r*.18);
+    if(sub){ctx.font="bold 10px system-ui";ctx.fillStyle="#bfeaff";ctx.fillText(sub,x,y+r*.63);}
+    ctx.textAlign="left";
+  }
+  function drawControls() {
+    // joystick
+    const jx=95,jy=432;
+    ctx.beginPath();ctx.arc(jx,jy,48,0,7);ctx.fillStyle="#0b2644a8";ctx.fill();
+    ctx.lineWidth=3;ctx.strokeStyle="#78d9ff";ctx.stroke();
+    ctx.beginPath();ctx.arc(jx+(touchX||0)*20,jy+(touchY||0)*20,24,0,7);
+    ctx.fillStyle="#5ab8e8aa";ctx.fill();ctx.strokeStyle="#c4f3ff";ctx.stroke();
+    ctx.fillStyle="#dff8ff";ctx.font="bold 10px system-ui";ctx.textAlign="center";
+    ctx.fillText("D-PAD / JOYSTICK",95,500);
+    button(680,453,29,"↑","JUMP");
+    button(761,451,29,"↗","DASH");
+    button(844,449,44,"⚔","ATTACK");
+    button(786,374,28,"✦","SKILL");
+    button(871,374,28,"⇄","SWAP");
+    ctx.textAlign="left";
+  }
+
+  function actionAttack() {
+    if(player.attackCd>0)return;
+    player.attack=.24;player.attackCd=.36;combo++;comboTimer=1.7;
+    let hit=false;
+    for(const e of enemies){
+      const dx=e.x-player.x;
+      if(Math.abs(dx)<72 && Math.abs(e.y-player.y)<65 && Math.sign(dx||1)===player.facing){
+        e.hp-=34+level*1.4;e.stun=.3;e.x+=player.facing*15;
+        spawnBurst(e.x,e.y-25,"#b9efff",14);shake=5;hit=true;
+        if(e.hp<=0){score++;spawnBurst(e.x,e.y-20,"#ffd578",20);}
+      }
+    }
+    enemies=enemies.filter(e=>e.hp>0);
+    if(!hit)spawnBurst(player.x+player.facing*34,player.y-28,"#7bdcff",5);
+  }
+  function jump() {
+    if(player.grounded){player.vy=-8.7;player.grounded=false;player.jumpTime=.25;}
+  }
+  function dash() {
+    if(player.dash<=0){player.dash=.18;player.vx=player.facing*8;spawnBurst(player.x,player.y-15,"#76dfff",8);}
+  }
+
+  function update(dt) {
+    const s=dt/16.67;
+    player.attack=Math.max(0,player.attack-s*.016);
+    player.attackCd=Math.max(0,player.attackCd-s*.016);
+    player.hurt=Math.max(0,player.hurt-s*.016);
+    player.dash=Math.max(0,player.dash-s*.016);
+    comboTimer-=dt/1000;if(comboTimer<=0)combo=0;
+    levelFlash=Math.max(0,levelFlash-dt/1100);
+    let move=(keys.ArrowRight||keys.KeyD?1:0)-(keys.ArrowLeft||keys.KeyA?1:0);
+    if(Math.abs(touchX)>.18)move=touchX;
+    if(move){player.vx=move*2.65;player.facing=move>0?1:-1;}
+    else if(player.dash<=0)player.vx*=.78;
+    if(keys.Space||keys.ArrowUp||keys.KeyW)jump();
+    if(keys.KeyJ)actionAttack();
+    if(keys.KeyK)dash();
+    if(player.dash<=0)player.vy+=.34*s;
+    player.x+=player.vx*s;player.y+=player.vy*s;
+    player.grounded=false;
+    for(const p of platforms){
+      if(player.x+8>p.x&&player.x-8<p.x+p.w&&player.y>=p.y&&player.y-player.vy*s<=p.y&&player.vy>=0){
+        player.y=p.y;player.vy=0;player.grounded=true;
+      }
+    }
+    if(player.y>H+80){player.hp-=12;player.x=Math.max(50,player.x-150);player.y=300;player.vy=0;}
+    player.x=Math.max(20,player.x);
+    camera=Math.max(0,Math.min(player.x-300,1700+level*80));
+    for(const e of enemies){
+      if(e.stun>0){e.stun-=dt/1000;continue;}
+      const dx=player.x-e.x;
+      if(Math.abs(dx)<280){e.dir=dx>0?1:-1;e.x+=e.dir*e.speed*s;}
+      if(Math.abs(dx)<38&&Math.abs(player.y-e.y)<42){
+        e.attack+=dt/1000;
+        if(e.attack>.85){e.attack=0;player.hp-=7;player.hurt=.22;shake=7;spawnBurst(player.x,player.y-20,"#ff6775",8);}
+      }
+    }
+    if(shake>0)shake*=.82;
+    if(player.hp<=0)gameOver=true;
+    if(player.x>1760+level*80){
+      if(level<20){level++;makeLevel();}
+      else {level=1;score+=10;makeLevel();}
+    }
+  }
+
+  function render(dt) {
+    ctx.setTransform(1,0,0,1,0,0);ctx.fillStyle="#07101c";ctx.fillRect(0,0,canvas.width,canvas.height);
+    ctx.setTransform(scale,0,0,scale,ox,oy);
+    ctx.save();
+    if(shake>1)ctx.translate((Math.random()-.5)*shake,(Math.random()-.5)*shake);
+    drawBackground();drawPlatforms();
+    for(const e of enemies){
+      const ex=e.x-camera;
+      if(ex>-60&&ex<W+60){
+        drawPerson(ex,e.y,true,e.dir,e.attack,0,e.type,e.hp/e.maxHp);
+        ctx.fillStyle="#081521";ctx.fillRect(ex-16,e.y-65,32,4);
+        ctx.fillStyle="#58e68d";ctx.fillRect(ex-15,e.y-64,30*Math.max(0,e.hp/e.maxHp),2);
+      }
+    }
+    drawPerson(player.x-camera,player.y,false,player.facing,player.attack,player.hurt);
+    drawEffects(dt);ctx.restore();drawUI();drawControls();
+    if(gameOver){
+      ctx.fillStyle="#050d19dd";ctx.fillRect(0,0,W,H);
+      ctx.textAlign="center";ctx.fillStyle="#fff";ctx.font="bold 42px system-ui";
+      ctx.fillText("YOU WERE DEFEATED",480,240);
+      ctx.font="18px system-ui";ctx.fillStyle="#a9ddf7";
+      ctx.fillText("Toca la pantalla o pulsa ENTER para volver a intentarlo",480,280);
+      ctx.textAlign="left";
+    }
+  }
+
+  function frame(now){
+    const dt=Math.min(40,now-last||16);last=now;
+    if(!gameOver)update(dt);
+    render(dt);requestAnimationFrame(frame);
+  }
+  requestAnimationFrame(frame);
+
+  addEventListener("keydown",e=>{
+    keys[e.code]=true;
+    if(["Space","ArrowUp","ArrowDown","ArrowLeft","ArrowRight"].includes(e.code))e.preventDefault();
+    if(e.code==="KeyL")weapon=1-weapon;
+    if(gameOver&&e.code==="Enter"){gameOver=false;player.hp=100;makeLevel();}
+  });
+  addEventListener("keyup",e=>keys[e.code]=false);
+
+  function coords(e){
+    const r=canvas.getBoundingClientRect();
+    return {x:(e.clientX-r.left)*W/r.width,y:(e.clientY-r.top)*H/r.height};
+  }
+  canvas.addEventListener("pointerdown",e=>{
+    e.preventDefault();canvas.setPointerCapture(e.pointerId);
+    if(gameOver){gameOver=false;player.hp=100;makeLevel();return;}
+    const p=coords(e);
+    if(p.x<175&&p.y>350){joystick=e.pointerId;const dx=p.x-95,dy=p.y-432;const m=Math.max(1,Math.hypot(dx,dy));touchX=Math.max(-1,Math.min(1,dx/m));touchY=Math.max(-1,Math.min(1,dy/m));}
+    else if(p.x>635&&p.y>410&&p.x<720)jump();
+    else if(p.x>720&&p.x<805&&p.y>410)dash();
+    else if(p.x>805&&p.y>400)actionAttack();
+    else if(p.x>750&&p.y>340&&p.y<405){if(p.x>825)weapon=1-weapon;else actionAttack();}
+    else if(p.x>899&&p.y<55) { /* settings button */ }
+    else if(p.x<300)jump();
+  });
+  canvas.addEventListener("pointermove",e=>{
+    if(joystick!==e.pointerId)return;
+    const p=coords(e),dx=p.x-95,dy=p.y-432,m=Math.max(1,Math.hypot(dx,dy));
+    touchX=Math.max(-1,Math.min(1,dx/m));touchY=Math.max(-1,Math.min(1,dy/m));
+  });
+  function release(e){if(joystick===e.pointerId){joystick=null;touchX=touchY=0;}}
+  canvas.addEventListener("pointerup",release);
+  canvas.addEventListener("pointercancel",release);
+})();
+</script>
+</body>
+</html>
