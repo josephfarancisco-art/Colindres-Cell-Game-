@@ -1,0 +1,364 @@
+<!-- ... existing code ... -->
+    <div class="overlay" id="screen-start">
+      <div class="modal">
+        <h1 class="title-logo">JOSEPH: ESPADAS DE AZUR</h1>
+        <div class="subtitle">20 Niveles Únicos • Jefe en Cada Nivel • Nivel 20 Triple Jefe</div>
+        <div class="btn-row">
+<!-- ... existing code ... -->
+    <!-- Selector de Niveles (1 al 20) -->
+    <div class="overlay hidden" id="screen-levels">
+      <div class="modal">
+        <h2 class="title-logo" style="font-size:28px;">SELECTOR DE NIVELES</h2>
+        <div class="subtitle">Un Jefe Final con Cuernos en CADA nivel • Nivel 20: 3 Jefes</div>
+        <div class="levels-grid" id="levels-grid"></div>
+<!-- ... existing code ... -->
+    function startMusic() {
+      stopMusic();
+      const tier = Math.floor(stageIdx / 5);
+      const isFinal = stageIdx === 19;
+      const bpm = isFinal ? 168 : 124 + stageIdx * 2.1;
+      const stepMs = Math.round(60000 / bpm / 2);
+      const scale = isFinal ? SCALES[3] : SCALES[Math.min(3, tier)];
+
+      musicTimer = setInterval(() => {
+        if (muted || state !== 'play' || !audioCtx) return;
+        const s = musicStep % 16;
+        // Bajo agresivo
+        if (s % 2 === 0 || isFinal) {
+          const bassNote = scale[(s === 8 ? 2 : s === 12 ? 3 : 0)] * 0.5;
+          playTone(bassNote, bassNote * 0.98, stepMs / 1000 * 1.4, stageIdx >= 8 ? 'sawtooth' : 'triangle', 0.036);
+        }
+        // Melodía épica
+        const pattern = [0, 2, 4, 5, 3, 4, 2, 1, 0, 3, 5, 4, 2, 3, 1, 0];
+        const note = scale[(pattern[s] + stageIdx) % scale.length];
+        playTone(note, note, stepMs / 1000 * 0.85, tier >= 1 ? 'square' : 'triangle', 0.022);
+        // Percusión creciente
+        if (s % 4 === 0 || (isFinal && s % 2 === 0)) playTone(125, 40, 0.08, 'sine', 0.048);
+        if (s % 2 === 1 && stageIdx >= 2) playNoise(0.04, 0.022);
+        musicStep++;
+      }, stepMs);
+    }
+// ... existing code ...
+      skill: () => { playTone(220, 900, 0.26, 'sawtooth', 0.08); playTone(110, 50, 0.32, 'triangle', 0.08); },
+      gamma: () => { playTone(980, 420, 0.14, 'sawtooth', 0.05); },
+      thunder: () => { playTone(140, 35, 0.35, 'sawtooth', 0.08); playNoise(0.28, 0.08); },
+      win: () => { [523, 659, 784, 1046].forEach((n, i) => setTimeout(() => playTone(n, n * 1.02, 0.16, 'triangle', 0.08), i * 100)); },
+      lose: () => { [320, 260, 200, 140].forEach((n, i) => setTimeout(() => playTone(n, n * 0.9, 0.18, 'sawtooth', 0.07), i * 110)); }
+    };
+// ... existing code ...
+    function buildStage(idx) {
+      const th = LEVEL_THEMES[idx];
+      const num = idx + 1;
+      const isFinal = num === 20;
+      const width = isFinal ? 2400 : 2300 + Math.min(800, idx * 42);
+      const platforms = [];
+      const enemies = [];
+      const chests = [];
+      const hazards = [];
+
+      // Suelo y plataformas con huecos
+      let gx = 0;
+      while (gx < width - 300) {
+        const segW = 480 + ((gx + num * 73) % 220);
+        platforms.push({ x: gx, y: 440, w: Math.min(segW, width - gx), h: 120 });
+        const gap = isFinal ? 68 : 76 + (idx % 3) * 12;
+        if (gx + segW + gap < width - 250) {
+          platforms.push({
+            x: gx + segW - 40,
+            y: 315 - ((gx + num) % 2) * 35,
+            w: 175, h: 24,
+            moveX: ((gx + num) % 3 === 0) ? 55 : 0,
+            spd: 1.3 + (idx * 0.05),
+            baseX: gx + segW - 40
+          });
+        }
+        if (gx > 320 && (gx / 400 + num) % 2 === 0) {
+          hazards.push({ x: gx + segW * 0.45, y: 424, w: 44, h: 16 });
+        }
+        gx += segW + gap;
+      }
+      platforms.push({ x: Math.max(0, width - 620), y: 440, w: 620, h: 120 });
+
+      // Cofres
+      for (let c = 0; c < 4; c++) {
+        const cx = 340 + c * ((width - 680) / 3.2);
+        platforms.push({ x: cx - 50, y: 290 - (c % 2) * 45, w: 145, h: 22 });
+        chests.push({ x: cx, y: 260 - (c % 2) * 45 });
+      }
+
+      // Enemigos pequeños agresivos con proyectiles
+      const count = Math.min(11, 5 + Math.floor(num * 0.35));
+      const types = ['swordsman', 'cyber', 'assassin'];
+      for (let e = 0; e < count; e++) {
+        const ex = 400 + e * ((width - 780) / Math.max(1, count));
+        enemies.push({ type: types[(e + num) % types.length], x: ex, y: 360 });
+      }
+
+      // ¡Jefe Final en CADA nivel! Y 3 Jefes en el Nivel 20
+      if (isFinal) {
+        enemies.push(
+          { type: 'boss', x: width - 820, y: 310, bossTag: 'CAUDILLO ÍGNEO' },
+          { type: 'boss', x: width - 520, y: 310, bossTag: 'CAUDILLO GAMMA' },
+          { type: 'boss', x: width - 260, y: 310, bossTag: 'REY CUERNO' }
+        );
+      } else {
+        enemies.push({ type: 'boss', x: width - 320, y: 310, bossTag: `JEFE NV.${num}` });
+      }
+
+      return {
+        num,
+        name: `NIVEL ${num}: ${th.name.toUpperCase()}`,
+        shortName: th.name,
+        theme: th,
+        isBoss: true,
+        isFinal,
+        width,
+        platforms,
+        enemies,
+        chests,
+        hazards,
+        portalX: width - 120
+      };
+    }
+// ... existing code ...
+    let projectiles = [];
+    let weatherHazards = [];
+    let weatherTimer = 2.0;
+    let particles = [];
+// ... existing code ...
+      const scaleHp = 1 + stageIdx * 0.11;
+      enemies = curStage.enemies.map(e => {
+        const isBoss = e.type === 'boss';
+        const baseHp = isBoss ? (curStage.isFinal ? 260 : 180) : e.type === 'cyber' ? 68 : e.type === 'swordsman' ? 58 : 50;
+        const hp = Math.round(baseHp * scaleHp);
+        return {
+          type: e.type,
+          bossTag: e.bossTag || '',
+          x: e.x, y: e.y,
+          w: isBoss ? 68 : 36,
+          h: isBoss ? 92 : 54,
+          vx: 0, vy: 0, dir: -1,
+          hp, maxHp: hp,
+          homeX: e.x,
+          atkCd: 0.7 + Math.random() * 0.6,
+          shootCd: 1.4 + Math.random() * 1.4,
+          jumpCd: 1.1 + Math.random() * 1.1,
+          atkT: 0, hitT: 0, slowT: 0, burnT: 0, burnTick: 0,
+          onGround: false,
+          phase: Math.random() * Math.PI * 2
+        };
+      });
+
+      chests = curStage.chests.map(c => ({ x: c.x, y: c.y, w: 38, h: 30, open: false }));
+      pickups = [];
+      projectiles = [];
+      weatherHazards = [];
+      weatherTimer = curStage.isFinal ? 0.9 : Math.max(1.2, 3.2 - stageIdx * 0.1);
+      particles = [];
+// ... existing code ...
+      // Peligros climáticos: lluvia de fuego y rayos con advertencia (telegraph)
+      if (stageIdx >= 2 || curStage.isFinal) {
+        weatherTimer -= dt;
+        if (weatherTimer <= 0) {
+          const isLightning = Math.random() < (curStage.isFinal ? 0.55 : 0.4);
+          const hx = Math.max(40, Math.min(curStage.width - 40, player.x + (Math.random() - 0.5) * 420));
+          weatherHazards.push({
+            kind: isLightning ? 'lightning' : 'fireball',
+            x: hx,
+            y: isLightning ? 0 : -40,
+            warn: isLightning ? 0.85 : 0.65,
+            active: 0.25,
+            hit: false
+          });
+          weatherTimer = curStage.isFinal ? 0.65 + Math.random() * 0.45 : Math.max(1.1, 3.0 - stageIdx * 0.1);
+        }
+      }
+
+      for (let i = weatherHazards.length - 1; i >= 0; i--) {
+        const wh = weatherHazards[i];
+        if (wh.warn > 0) {
+          wh.warn -= dt;
+          if (wh.warn <= 0 && wh.kind === 'lightning') {
+            SFX.thunder();
+            shake = 7;
+            spawnBurst(wh.x, 435, '#fef08a', 14, 210);
+          }
+        } else {
+          if (wh.kind === 'fireball') {
+            wh.y += 640 * dt;
+            if (Math.abs((player.x + player.w / 2) - wh.x) < 28 && Math.abs((player.y + player.h / 2) - wh.y) < 34) {
+              hurtPlayer(16 + Math.floor(stageIdx * 0.4), player.x < wh.x ? -1 : 1);
+              wh.hit = true;
+            }
+            if (wh.y >= 435 || wh.hit) {
+              spawnBurst(wh.x, 435, '#fb923c', 16, 180);
+              shake = Math.max(shake, 4);
+              weatherHazards.splice(i, 1);
+            }
+          } else {
+            // Rayo eléctrico impacta toda la columna
+            if (!wh.hit && Math.abs((player.x + player.w / 2) - wh.x) < 28) {
+              hurtPlayer(18 + Math.floor(stageIdx * 0.5), player.x < wh.x ? -1 : 1);
+              wh.hit = true;
+            }
+            wh.active -= dt;
+            if (wh.active <= 0) weatherHazards.splice(i, 1);
+          }
+        }
+      }
+
+      // Enemigos con cuernos: IA súper agresiva, daño por contacto y proyectiles de colores
+      enemies = enemies.filter(e => e.hp > 0);
+      for (const e of enemies) {
+        if (e.hitT > 0) e.hitT -= dt;
+        if (e.atkT > 0) e.atkT -= dt;
+        if (e.slowT > 0) e.slowT -= dt;
+        if (e.jumpCd > 0) e.jumpCd -= dt;
+        if (e.shootCd > 0) e.shootCd -= dt;
+        if (e.burnT > 0) {
+          e.burnT -= dt;
+          e.burnTick -= dt;
+          if (e.burnTick <= 0) {
+            e.burnTick = 0.5;
+            e.hp -= 6;
+            addFloat(e.x + e.w / 2, e.y, '-6', '#38bdf8', 11);
+          }
+        }
+        e.phase += dt * 5;
+        const dx = (player.x + player.w / 2) - (e.x + e.w / 2);
+        const dy = (player.y + player.h / 2) - (e.y + e.h / 2);
+        const dist = Math.abs(dx);
+        const spdMul = e.slowT > 0 ? 0.45 : 1;
+
+        // Daño inmediato por contacto directo
+        if (player.x + player.w > e.x + 4 && player.x < e.x + e.w - 4 && player.y + player.h > e.y + 4 && player.y < e.y + e.h - 4) {
+          hurtPlayer(e.type === 'boss' ? 16 : 10, player.x < e.x ? -1 : 1);
+        }
+
+        if (e.hitT <= 0) {
+          if (e.type === 'boss') {
+            e.dir = dx >= 0 ? 1 : -1;
+            if (dist > 110) e.vx = e.dir * (135 + stageIdx * 2.2) * spdMul;
+            else e.vx *= 0.85;
+            if (e.onGround && e.jumpCd <= 0 && (dy < -30 || dist < 360)) {
+              e.vy = -520; e.onGround = false; e.jumpCd = 2.0;
+            }
+            e.atkCd -= dt;
+            if (e.atkCd <= 0 && dist < 680) {
+              e.atkCd = curStage.isFinal ? 1.15 : Math.max(1.0, 1.65 - stageIdx * 0.025);
+              e.atkT = 0.32;
+              const colors = ['#fb923c', '#22c55e', '#00f0ff', '#a855f7'];
+              const col = colors[(stageIdx + Math.floor(time * 2)) % colors.length];
+              SFX.gamma();
+              projectiles.push({
+                from: 'enemy',
+                x: e.x + e.w / 2 + e.dir * 38,
+                y: e.y + e.h * 0.42,
+                vx: e.dir * (360 + stageIdx * 6),
+                vy: 0, w: 32, h: 24,
+                color: col, dmg: 15 + Math.floor(stageIdx * 0.5), life: 2.3
+              });
+            }
+          } else {
+            // Detección amplia y persecución agresiva
+            if (dist < 620) {
+              e.dir = dx >= 0 ? 1 : -1;
+              if (dist > 44) {
+                e.vx = e.dir * (e.type === 'assassin' ? 185 : 138) * spdMul;
+              } else {
+                e.vx *= 0.72;
+                e.atkCd -= dt;
+                if (e.atkCd <= 0) {
+                  e.atkCd = e.type === 'assassin' ? 0.8 : 1.1;
+                  e.atkT = 0.25;
+                  if (Math.abs(dy) < 62) hurtPlayer(e.type === 'cyber' ? 14 : 11, e.dir);
+                }
+              }
+              // Enemigos pequeños disparan bolas de fuego, rayos gamma, plasma y energía oscura
+              if (e.shootCd <= 0 && dist > 110 && dist < 520) {
+                e.shootCd = 2.1 + Math.random() * 1.3;
+                e.atkT = 0.25;
+                const pKind = e.type === 'cyber'
+                  ? { c: '#22c55e', v: 410, w: 28, h: 10 } // Rayo gamma verde rápido
+                  : e.type === 'assassin'
+                  ? { c: '#a855f7', v: 320, w: 20, h: 20 } // Energía oscura violeta
+                  : { c: '#f97316', v: 290, w: 22, h: 22 }; // Bola de fuego naranja
+                SFX.gamma();
+                projectiles.push({
+                  from: 'enemy',
+                  x: e.x + e.w / 2 + e.dir * 22,
+                  y: e.y + e.h * 0.42,
+                  vx: e.dir * pKind.v,
+                  vy: 0, w: pKind.w, h: pKind.h,
+                  color: pKind.c, dmg: 10 + Math.floor(stageIdx * 0.3), life: 2.0
+                });
+              }
+              // Salto agresivo a plataformas
+              if (e.onGround && e.jumpCd <= 0 && (dy < -30 || (dist < 220 && dist > 70 && Math.random() < 0.04))) {
+                e.vy = -500; e.onGround = false; e.jumpCd = 1.4 + Math.random() * 1.0;
+              }
+            } else {
+              if (e.x < e.homeX - 105) e.dir = 1;
+              if (e.x > e.homeX + 105) e.dir = -1;
+              e.vx = e.dir * 75 * spdMul;
+            }
+          }
+        } else {
+          e.vx *= 0.88;
+        }
+// ... existing code ...
+      // Portal de meta (se desbloquea al derrotar al/los jefe(s))
+      const bossesAlive = enemies.filter(e => e.type === 'boss').length;
+      if (bossesAlive === 0 && Math.abs((player.x + player.w / 2) - curStage.portalX) < 52) {
+        showEnd(true);
+      }
+// ... existing code ...
+      const runBob = Math.abs(player.vx) > 25 && player.onGround ? Math.sin(time * 18) * 3.5 : 0;
+      const legSwing = Math.abs(player.vx) > 25 && player.onGround ? Math.sin(time * 18) * 9 : 0;
+      const tilt = Math.abs(player.vx) > 25 ? 0.12 : 0;
+      const stretchY = !player.onGround ? (player.vy < 0 ? 1.07 : 0.96) : 1;
+
+      ctx.save();
+      ctx.globalAlpha = alpha * (player.hitCd > 0 && Math.floor(time * 20) % 2 === 0 ? 0.5 : 1);
+      ctx.translate(x + player.w / 2, y + player.h / 2 + runBob);
+      ctx.scale(dir, stretchY);
+      ctx.rotate(tilt);
+// ... existing code ...
+      // Dibujo de peligros climáticos (advertencia en suelo, rayos y bolas de fuego)
+      for (const wh of weatherHazards) {
+        const wx = wh.x - camX;
+        if (wh.warn > 0) {
+          ctx.save();
+          ctx.fillStyle = wh.kind === 'lightning' ? 'rgba(254, 240, 138, 0.45)' : 'rgba(249, 115, 22, 0.45)';
+          ctx.fillRect(wx - 18, 428, 36, 12);
+          ctx.strokeStyle = wh.kind === 'lightning' ? '#fef08a' : '#fb923c';
+          ctx.setLineDash([6, 6]);
+          ctx.lineWidth = 2;
+          ctx.beginPath(); ctx.moveTo(wx, 0); ctx.lineTo(wx, 435); ctx.stroke();
+          ctx.restore();
+        } else if (wh.kind === 'fireball') {
+          ctx.save();
+          ctx.fillStyle = '#fb923c';
+          ctx.shadowColor = '#ef4444'; ctx.shadowBlur = 18;
+          ctx.beginPath(); ctx.arc(wx, wh.y, 16, 0, Math.PI * 2); ctx.fill();
+          ctx.fillStyle = '#fef08a';
+          ctx.beginPath(); ctx.arc(wx, wh.y, 8, 0, Math.PI * 2); ctx.fill();
+          ctx.restore();
+        } else {
+          ctx.save();
+          ctx.strokeStyle = '#fef9c3';
+          ctx.shadowColor = '#38bdf8'; ctx.shadowBlur = 24;
+          ctx.lineWidth = 8;
+          ctx.beginPath();
+          ctx.moveTo(wx, 0);
+          ctx.lineTo(wx - 12, 120);
+          ctx.lineTo(wx + 14, 240);
+          ctx.lineTo(wx - 8, 350);
+          ctx.lineTo(wx, 440);
+          ctx.stroke();
+          ctx.restore();
+        }
+      }
+
+      for (const pr of projectiles) {
+// ... existing code ...
