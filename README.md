@@ -1,1 +1,1 @@
-# W Distribuidora 
+Política de privacidad 
